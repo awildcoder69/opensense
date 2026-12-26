@@ -72,9 +72,33 @@ pub struct UpdateSettings {
 impl Default for UpdateSettings {
     fn default() -> Self {
         Self {
-            check_automatically: true,
+            check_automatically: false,
             last_check: None,
             skipped_version: None,
+        }
+    }
+}
+
+/// Automatic per-game Windows power plan switching, per user.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct PowerSwitcherSettings {
+    pub enabled: bool,
+    /// GUID of the power plan to activate when no monitored game is running.
+    pub default_plan: Option<String>,
+    /// GUID of the power plan to activate when a monitored game is running.
+    pub gaming_plan: Option<String>,
+    /// Executable names (case-insensitive, e.g. `FortniteClient-Win64-Shipping.exe`).
+    pub games: Vec<String>,
+}
+
+impl Default for PowerSwitcherSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            default_plan: None,
+            gaming_plan: None,
+            games: vec!["FortniteClient-Win64-Shipping.exe".to_owned()],
         }
     }
 }
@@ -86,6 +110,7 @@ pub struct UserSettings {
     pub version: i32,
     pub ui: UiSettings,
     pub updates: UpdateSettings,
+    pub power_switcher: PowerSwitcherSettings,
 }
 
 impl Default for UserSettings {
@@ -94,6 +119,7 @@ impl Default for UserSettings {
             version: 1,
             ui: UiSettings::default(),
             updates: UpdateSettings::default(),
+            power_switcher: PowerSwitcherSettings::default(),
         }
     }
 }

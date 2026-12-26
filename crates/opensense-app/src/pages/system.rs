@@ -437,14 +437,141 @@ fn power(model: &Model, theme: Theme, width: f64, cx: &mut ViewContext<MainWindo
         return;
     }
     column.push(header("System_Power/Text"));
-    let combo = ComboBox::new()
-        .items_source(vm.power_plans.iter().map(|plan| plan.name.clone()).collect::<Vec<_>>())
+    let plan_names: Vec<String> = vm.power_plans.iter().map(|plan| plan.name.clone()).collect();
+    let active_combo = ComboBox::new()
+        .items_source(plan_names.clone())
         .selected_index(vm.selected_power_plan)
         .min_width(220.0)
         .on_selection_changed(crate::app::sync_callback(cx, |index: Option<usize>| {
             Msg::System(SystemMsg::PowerPlan(index))
         }));
-    column.push(card("\u{E945}", "System_PowerPlan").content(combo).view(theme, width));
+    let provision_btn = Button::new()
+        .content(TextBlock::new().text(if vm.provisioning_plans {
+            "Creating..."
+        } else {
+            "Create Optimized Plans"
+        }))
+        .is_enabled(!vm.provisioning_plans)
+        .on_click(cx.message(Msg::System(SystemMsg::ProvisionOptimizedPlans)));
+    let active_controls = StackPanel::new()
+        .orientation(Orientation::Horizontal)
+        .spacing(8.0)
+        .children((active_combo, provision_btn));
+    column.push(
+        card("\u{E945}", "System_PowerPlan")
+            .content(active_controls)
+            .view(theme, width),
+    );
+
+    // Auto Game Power Plan Switcher (matches GpuClocks & BiosSettings SettingsExpander styling).
+    let ps = &model.user.current().power_switcher;
+    let item_width = SettingsExpander::item_width(width);
+    let enabled_toggle = theme::toggle(ps.enabled).on_toggled(crate::app::sync_callback(cx, |on: bool| {
+        Msg::System(SystemMsg::PowerSwitcherEnabled(on))
+    }));
+    let header_card = SettingsCard::new("\u{E7FC}", "Auto Game Power Switcher")
+        .description(&vm.switcher_status)
+        .content(enabled_toggle);
+
+    let default_idx = vm
+        .plan_index_by_guid(ps.default_plan.as_deref())
+        .or_else(|| vm.plan_index_by_name("Daily High Performance"))
+        .or_else(|| vm.plan_index_by_name("High performance"))
+        .or_else(|| vm.plan_index_by_name("Balanced"));
+    let gaming_idx = vm
+        .plan_index_by_guid(ps.gaming_plan.as_deref())
+        .or_else(|| vm.plan_index_by_name("Max FPS Gaming"))
+        .or_else(|| vm.plan_index_by_name("Fortnite Cool 60FPS"))
+        .or_else(|| vm.plan_index_by_name("High performance"));
+
+    let default_combo = ComboBox::new()
+        .items_source(plan_names.clone())
+        .selected_index(default_idx)
+        .min_width(220.0)
+        .on_selection_changed(crate::app::sync_callback(cx, |index: Option<usize>| {
+            Msg::System(SystemMsg::PowerSwitcherDefaultPlan(index))
+        }));
+    let gaming_combo = ComboBox::new()
+        .items_source(plan_names)
+        .selected_index(gaming_idx)
+        .min_width(220.0)
+        .on_selection_changed(crate::app::sync_callback(cx, |index: Option<usize>| {
+            Msg::System(SystemMsg::PowerSwitcherGamingPlan(index))
+        }));
+
+    let add_box = TextBox::new()
+        .placeholder_text("e.g. FortniteClient-Win64-Shipping.exe")
+        .text(&vm.new_game_input)
+        .min_width(240.0)
+        .on_text_changed(crate::app::sync_callback(cx, |text: std::rc::Rc<str>| {
+            Msg::System(SystemMsg::PowerSwitcherNewGameText(text.to_string()))
+        }));
+    let add_btn = Button::new()
+        .content(TextBlock::new().text("Add"))
+        .style(ButtonStyle::Accent)
+        .is_enabled(!vm.new_game_input.trim().is_empty())
+        .on_click(cx.message(Msg::System(SystemMsg::PowerSwitcherAddGame)));
+    let add_row = StackPanel::new()
+        .orientation(Orientation::Horizontal)
+        .spacing(8.0)
+        .children((add_box, add_btn));
+
+    let mut items: Vec<KeyedView> = vec![
+        KeyedView::new(
+            "ps-default",
+            SettingsCard::plain("Default / Daily Plan")
+                .description("Applied automatically when no monitored game is running")
+                .content(default_combo)
+                .item_view(theme, item_width),
+        ),
+        KeyedView::new(
+            "ps-gaming",
+            SettingsCard::plain("Gaming Plan")
+                .description("Applied automatically the moment a monitored game launches")
+                .content(gaming_combo)
+                .item_view(theme, item_width),
+        ),
+        KeyedView::new(
+            "ps-add",
+            SettingsCard::plain("Add Game Executable")
+                .description("Enter a game .exe name (or full path) to monitor")
+                .content(add_row)
+                .item_view(theme, item_width),
+        ),
+    ];
+
+    for (index, game) in ps.games.iter().enumerate() {
+        let is_running = vm
+            .active_game
+            .as_deref()
+            .is_some_and(|running| running.eq_ignore_ascii_case(game));
+        let remove = Button::new()
+            .content(FontIcon::new().glyph("\u{E711}").font_size(12.0))
+            .on_click(cx.message(Msg::System(SystemMsg::PowerSwitcherRemoveGame(index))));
+        let row = SettingsCard::plain(game)
+            .description(if is_running { "Running now" } else { "Monitored" })
+            .content(remove);
+        items.push(KeyedView::new(format!("ps-game-{index}"), row.item_view(theme, item_width)));
+    }
+
+    let footer = theme::caption_muted(
+        "Scans running processes every 2 seconds via native Win32 ToolHelp with near-zero CPU/RAM overhead and reverts automatically when games close.",
+        theme,
+    )
+    .margin(Thickness::new(16.0, 8.0, 16.0, 12.0));
+
+    column.push(
+        SettingsExpander::new(header_card)
+            .expanded(
+                vm.switcher_expanded,
+                crate::app::sync_callback(cx, |open: bool| {
+                    Msg::System(SystemMsg::PowerSwitcherExpanded(open))
+                }),
+            )
+            .items(items)
+            .items_footer(footer)
+            .view(theme, width),
+    );
 }
 
 /// The BIOS's own settings, once the user allows them in Settings; read from the BIOS each time this opens.

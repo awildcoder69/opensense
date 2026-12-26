@@ -19,6 +19,11 @@ pub struct SystemViewModel {
     pub power_plans_available: bool,
     pub power_plans: Vec<PowerPlan>,
     pub selected_power_plan: Option<usize>,
+    pub switcher_expanded: bool,
+    pub new_game_input: String,
+    pub active_game: Option<String>,
+    pub switcher_status: String,
+    pub provisioning_plans: bool,
     pub gpu_switch_available: bool,
     /// The BIOS lists automatic selection as a third mode.
     pub gpu_automatic_available: bool,
@@ -52,14 +57,7 @@ impl SystemViewModel {
             .unwrap_or(false);
         self.sticky_keys_on = sticky_keys::is_enabled().unwrap_or(false);
 
-        self.power_plans_available = caps.power_plans();
-        self.power_plans.clear();
-        self.selected_power_plan = None;
-        if self.power_plans_available {
-            self.power_plans = power_plans::list();
-            let active = power_plans::active();
-            self.selected_power_plan = self.power_plans.iter().position(|plan| Some(plan.id) == active);
-        }
+        self.refresh_power_plans();
 
         self.gpu_switch_available = caps.gpu_mode_switch;
         self.gpu_automatic_available = caps.gpu_mode_automatic;
@@ -69,6 +67,27 @@ impl SystemViewModel {
             _ => 0,
         };
         self.gpu_mode_index = self.firmware_gpu_index;
+    }
+
+    /// Refreshes the list of Windows power plans and syncs the active selection.
+    pub fn refresh_power_plans(&mut self) {
+        self.power_plans = power_plans::list();
+        self.power_plans_available = !self.power_plans.is_empty();
+        let active = power_plans::active();
+        self.selected_power_plan = self.power_plans.iter().position(|plan| Some(plan.id) == active);
+    }
+
+    pub fn plan_index_by_guid(&self, guid: Option<&str>) -> Option<usize> {
+        let guid = guid?;
+        self.power_plans
+            .iter()
+            .position(|p| p.id.to_string().eq_ignore_ascii_case(guid))
+    }
+
+    pub fn plan_index_by_name(&self, name: &str) -> Option<usize> {
+        self.power_plans
+            .iter()
+            .position(|p| p.name.eq_ignore_ascii_case(name))
     }
 
     /// The power plan picked in the list; false (and the name, for the notice) when Windows refused it.

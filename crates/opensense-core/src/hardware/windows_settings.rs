@@ -157,6 +157,103 @@ pub mod power_plans {
             String::from_utf16_lossy(&units).trim_end_matches('\0').to_owned()
         }
     }
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const SCHEME_BALANCED: &str = "381b4222-f694-41f0-9685-ff5bb260df2e";
+    const SUB_USB: &str = "2a737441-1930-4402-8d77-b2bebba308a3";
+    const USB_SELECTIVE_SUSPEND: &str = "48e6b7a6-50f5-4782-a5d4-53bb8f07e226";
+    const PCIE_ASPM: &str = "ee12f906-d277-404b-b6da-e5fa1a576df5";
+    const COOLING_POLICY: &str = "94d3a615-a899-4ac5-ae2b-e4d8f634367f";
+
+    fn run_powercfg(args: &[&str]) -> Option<String> {
+        use std::os::windows::process::CommandExt;
+        let output = std::process::Command::new("powercfg")
+            .args(args)
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        Some(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    fn parse_duplicated_guid(output: &str) -> Option<String> {
+        output
+            .split_whitespace()
+            .find(|token| token.len() == 36 && token.chars().filter(|&c| c == '-').count() == 4)
+            .map(ToOwned::to_owned)
+    }
+
+    fn ensure_plan(
+        existing: &[PowerPlan],
+        base_guid: &str,
+        name: &str,
+        description: &str,
+        max_freq_mhz: Option<u32>,
+    ) {
+        let guid = if let Some(found) = existing.iter().find(|p| p.name.eq_ignore_ascii_case(name)) {
+            found.id.to_string()
+        } else {
+            let Some(out) = run_powercfg(&["/duplicatescheme", base_guid]) else {
+                return;
+            };
+            let Some(new_guid) = parse_duplicated_guid(&out) else {
+                return;
+            };
+            let _ = run_powercfg(&["/changename", &new_guid, name, description]);
+            new_guid
+        };
+
+        // Consistent stutter-free AC tuning for all managed presets.
+        let _ = run_powercfg(&["/setacvalueindex", &guid, "SUB_PROCESSOR", "PROCTHROTTLEMIN", "5"]);
+        let _ = run_powercfg(&["/setacvalueindex", &guid, "SUB_PROCESSOR", "PROCTHROTTLEMAX", "100"]);
+        let _ = run_powercfg(&["/setacvalueindex", &guid, "SUB_PROCESSOR", "CPMINCORES", "100"]);
+        let _ = run_powercfg(&["/setacvalueindex", &guid, "SUB_PROCESSOR", "PERFBOOSTMODE", "4"]);
+        let _ = run_powercfg(&["/setacvalueindex", &guid, "SUB_PROCESSOR", COOLING_POLICY, "1"]);
+        let _ = run_powercfg(&["/setacvalueindex", &guid, SUB_USB, USB_SELECTIVE_SUSPEND, "0"]);
+        let _ = run_powercfg(&["/setacvalueindex", &guid, "SUB_PCIEXPRESS", PCIE_ASPM, "0"]);
+        if let Some(mhz) = max_freq_mhz {
+            let mhz_str = mhz.to_string();
+            let _ = run_powercfg(&["/setacvalueindex", &guid, "SUB_PROCESSOR", "PROCFREQMAX", &mhz_str]);
+        } else {
+            let _ = run_powercfg(&["/setacvalueindex", &guid, "SUB_PROCESSOR", "PROCFREQMAX", "0"]);
+        }
+    }
+
+    /// Creates (or updates in place) the tuned power plan presets without duplicating existing plans.
+    pub fn ensure_optimized_plans() -> Vec<PowerPlan> {
+        let current = list();
+        let base = current
+            .iter()
+            .find(|p| p.name.eq_ignore_ascii_case("High performance"))
+            .map(|p| p.id.to_string())
+            .unwrap_or_else(|| SCHEME_BALANCED.to_owned());
+
+        ensure_plan(
+            &current,
+            &base,
+            "Daily High Performance",
+            "Unparked cores, active cooling, Efficient Aggressive boost, USB/PCIe power saving off",
+            None,
+        );
+        ensure_plan(
+            &current,
+            &base,
+            "Max FPS Gaming",
+            "Sustained 3500 MHz thermal-safe cap, unparked cores, zero USB/PCIe power-saving stutter",
+            Some(3500),
+        );
+        ensure_plan(
+            &current,
+            &base,
+            "Fortnite Cool 60FPS",
+            "Capped 3500 MHz boost and active cooling to prevent CPU thermal throttling at 60 FPS",
+            Some(3500),
+        );
+
+        list()
+    }
 }
 
 /// Restarts Windows (after a GPU mode switch).

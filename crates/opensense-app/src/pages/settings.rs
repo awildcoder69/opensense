@@ -349,15 +349,12 @@ fn updates(model: &Model, theme: Theme, width: f64, cx: &mut ViewContext<MainWin
         );
     }
     let toggled = crate::app::sync_callback(cx, |on: bool| Msg::Settings(SettingsMsg::AutoUpdate(on)));
-    let on = model.user.current().updates.check_automatically;
-    column.push(switch_card(
-        "\u{E823}",
-        "Settings_AutoUpdate",
-        on,
-        theme,
-        width,
-        toggled,
-    ));
+    column.push(
+        self::card("\u{E823}", "Settings_AutoUpdate")
+            .enabled(false)
+            .content(theme::toggle(false).is_enabled(false).on_toggled(toggled))
+            .view(theme, width),
+    );
 }
 
 fn troubleshooting(model: &Model, theme: Theme, width: f64, cx: &mut ViewContext<MainWindow>, column: &mut Vec<View>) {

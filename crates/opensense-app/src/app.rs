@@ -243,6 +243,14 @@ pub enum SystemMsg {
     LcdOverdrive(bool),
     StickyKeys(bool),
     PowerPlan(Option<usize>),
+    ProvisionOptimizedPlans,
+    PowerSwitcherEnabled(bool),
+    PowerSwitcherExpanded(bool),
+    PowerSwitcherDefaultPlan(Option<usize>),
+    PowerSwitcherGamingPlan(Option<usize>),
+    PowerSwitcherNewGameText(String),
+    PowerSwitcherAddGame,
+    PowerSwitcherRemoveGame(usize),
     GpuMode(Option<usize>),
     RestartNow,
     ChargeLimit(bool),
@@ -863,6 +871,61 @@ impl Model {
                     );
                 }
             }
+            SystemMsg::ProvisionOptimizedPlans if !self.system.provisioning_plans => {
+                self.provision_optimized_plans();
+            }
+            SystemMsg::PowerSwitcherEnabled(on) => {
+                if on != self.user.current().power_switcher.enabled {
+                    self.update_user_settings(|s| s.power_switcher.enabled = on);
+                    self.poll_power_switcher();
+                }
+            }
+            SystemMsg::PowerSwitcherExpanded(open) => {
+                self.system.switcher_expanded = open;
+            }
+            SystemMsg::PowerSwitcherDefaultPlan(Some(index)) => {
+                if let Some(plan) = self.system.power_plans.get(index) {
+                    let guid = plan.id.to_string();
+                    self.update_user_settings(|s| s.power_switcher.default_plan = Some(guid));
+                    self.poll_power_switcher();
+                }
+            }
+            SystemMsg::PowerSwitcherGamingPlan(Some(index)) => {
+                if let Some(plan) = self.system.power_plans.get(index) {
+                    let guid = plan.id.to_string();
+                    self.update_user_settings(|s| s.power_switcher.gaming_plan = Some(guid));
+                    self.poll_power_switcher();
+                }
+            }
+            SystemMsg::PowerSwitcherNewGameText(text) => {
+                self.system.new_game_input = text;
+            }
+            SystemMsg::PowerSwitcherAddGame => {
+                if let Some(exe) = crate::services::power_switcher::normalize_exe_name(&self.system.new_game_input) {
+                    self.system.new_game_input.clear();
+                    let already = self
+                        .user
+                        .current()
+                        .power_switcher
+                        .games
+                        .iter()
+                        .any(|g| g.eq_ignore_ascii_case(&exe));
+                    if !already {
+                        self.update_user_settings(|s| s.power_switcher.games.push(exe));
+                        self.poll_power_switcher();
+                    }
+                }
+            }
+            SystemMsg::PowerSwitcherRemoveGame(index) => {
+                if index < self.user.current().power_switcher.games.len() {
+                    self.update_user_settings(|s| {
+                        if index < s.power_switcher.games.len() {
+                            s.power_switcher.games.remove(index);
+                        }
+                    });
+                    self.poll_power_switcher();
+                }
+            }
             SystemMsg::GpuMode(Some(index)) => {
                 let Some(mode) = self.system.gpu_switch_request(index) else {
                     return;
@@ -1278,6 +1341,7 @@ impl Application for OpenSenseApp {
         {
             let mut model = model.borrow_mut();
             model.start_updates();
+            model.start_power_switcher();
             if model.user.current().ui.open_with_nitro_sense_key {
                 crate::viewmodels::settings::start_nitro_sense_key();
             }

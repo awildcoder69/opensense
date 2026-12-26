@@ -7,7 +7,7 @@ use std::time::Duration;
 use opensense_contract::settings::UserSettings;
 use opensense_contract::{DateTime, DateTimeOffset};
 
-use crate::app::{Command, Model, post, schedule_after};
+use crate::app::{Command, Model, post};
 use crate::format;
 use crate::localization as l10n;
 use crate::ui_thread;
@@ -18,12 +18,15 @@ use crate::updates::github::{
 use crate::updates::http::WindowsHttp;
 use crate::updates::installer;
 
+#[allow(dead_code)]
 const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Backoff after a failed update check (repeated failures fall back to `CHECK_INTERVAL`).
+#[allow(dead_code)]
 const FAILURE_RETRY_DELAY: Duration = Duration::from_secs(60 * 60);
 
 /// Let the app finish starting before the first check of the day.
+#[allow(dead_code)]
 const STARTUP_DELAY: Duration = Duration::from_secs(15);
 
 pub struct UpdateViewModel {
@@ -41,13 +44,15 @@ pub struct UpdateViewModel {
     /// One line for the Settings page.
     pub status: String,
     /// Counts schedules, so only the latest timer checks.
+    #[allow(dead_code)]
     schedule: u64,
     /// Consecutive failed update checks, used to back off retries.
+    #[allow(dead_code)]
     consecutive_failures: u32,
 }
 
 impl UpdateViewModel {
-    pub fn new(user: &UserSettings) -> Self {
+    pub fn new(_user: &UserSettings) -> Self {
         Self {
             kind: installer::detect_kind(),
             available: None,
@@ -57,7 +62,7 @@ impl UpdateViewModel {
             is_checking: false,
             is_downloading: false,
             download_progress: 0.0,
-            status: last_check_text(user),
+            status: "Automatic updates are disabled in this custom build.".to_owned(),
             schedule: 0,
             consecutive_failures: 0,
         }
@@ -68,7 +73,7 @@ impl UpdateViewModel {
     }
 
     pub fn can_check(&self) -> bool {
-        !self.is_checking && !self.is_downloading
+        false
     }
 
     pub fn can_install(&self) -> bool {
@@ -127,58 +132,37 @@ enum Installed {
 }
 
 impl Model {
-    /// Starts the daily schedule.
+    /// Automatic updates are permanently disabled in this custom fork.
     pub fn start_updates(&mut self) {
-        self.schedule_update_check(None);
-    }
-
-    pub fn set_check_automatically(&mut self, on: bool) {
-        if on == self.user.current().updates.check_automatically {
-            return;
+        ui_thread::cancel_timer(ui_thread::TIMER_UPDATE_CHECK);
+        if self.user.current().updates.check_automatically {
+            self.update_user_settings(|s| s.updates.check_automatically = false);
         }
-        self.update_user_settings(|s| s.updates.check_automatically = on);
-        self.schedule_update_check(None);
     }
 
-    fn schedule_update_check(&mut self, override_wait: Option<Duration>) {
+    pub fn set_check_automatically(&mut self, _on: bool) {
+        ui_thread::cancel_timer(ui_thread::TIMER_UPDATE_CHECK);
+        if self.user.current().updates.check_automatically {
+            self.update_user_settings(|s| s.updates.check_automatically = false);
+        }
+    }
+
+    #[allow(dead_code)]
+    fn schedule_update_check(&mut self, _override_wait: Option<Duration>) {
         self.updates.schedule += 1;
-        let schedule = self.updates.schedule;
-        let settings = &self.user.current().updates;
-        if !settings.check_automatically {
-            ui_thread::cancel_timer(ui_thread::TIMER_UPDATE_CHECK);
-            return;
-        }
-        let wait = override_wait.unwrap_or_else(|| {
-            let due = settings.last_check.map(|last| DateTime::from(last).0);
-            due.and_then(|due| {
-                let elapsed = jiff::Timestamp::now().duration_since(due);
-                Duration::try_from(elapsed).ok()
-            })
-            .map_or(Duration::ZERO, |elapsed| CHECK_INTERVAL.saturating_sub(elapsed))
-            .max(STARTUP_DELAY)
-        });
-        log::debug!("Next update check in {wait:?}");
-        schedule_after(ui_thread::TIMER_UPDATE_CHECK, wait, move |model| {
-            if model.updates.schedule == schedule {
-                model.check_updates(false);
-            }
-        });
+        ui_thread::cancel_timer(ui_thread::TIMER_UPDATE_CHECK);
     }
 
-    /// Looks for a newer release; one asked for in Settings answers there, the daily one in the banner.
-    pub fn check_updates(&mut self, user_initiated: bool) {
-        if !self.updates.can_check() {
-            return;
-        }
-        self.updates.is_checking = true;
-        self.updates.status = l10n::get("Update_Checking").to_owned();
-        let kind = self.updates.kind;
-        std::thread::spawn(move || {
-            let result = updater().and_then(|updater| updater.check(kind));
-            post(move |model| model.update_checked(result, user_initiated));
-        });
+    /// Update checks are disabled in this custom fork.
+    pub fn check_updates(&mut self, _user_initiated: bool) {
+        let _ = l10n::get("Update_Checking");
+        self.updates.is_checking = false;
+        self.updates.available = None;
+        self.updates.banner_open = false;
+        self.updates.status = "Automatic updates are disabled in this custom build.".to_owned();
     }
 
+    #[allow(dead_code)]
     fn update_checked(&mut self, result: Result<Option<AvailableUpdate>, UpdateError>, user_initiated: bool) {
         self.updates.is_checking = false;
         match result {
